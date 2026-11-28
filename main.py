@@ -426,7 +426,9 @@ if failed_sectors:
         for ticker, message in failed_sectors.items():
             st.write(f"{ticker}：{message}")
 
-tab_sector, tab_detail, tab_stocks = st.tabs(["① 市場とセクター", "② 指標と週足の壁", "③ セクター内の個別株"])
+tab_sector, tab_detail, tab_stocks, tab_chat = st.tabs([
+    "① 市場とセクター", "② 指標と週足の壁", "③ セクター内の個別株", "④ ChatGPTに相談"
+])
 
 with tab_sector:
     st.subheader("市場全体の現在地")
@@ -548,6 +550,8 @@ with tab_detail:
         st.write("OBV：終値が前日より上がった日は出来高を加え、下がった日は差し引きます。A/D：その日の高値・安値の中で終値がどこにあるかを出来高と合わせます。どちらも累積値の絶対水準より、線の向きや価格との食い違いを見ます。")
         st.write("RSライン：セクターETFの価格をSPYの価格で割り、表示期間の初日を100にそろえています。100より上は期間初日より相対的に強く、線が上向けば相対強度が改善しています。")
 
+screened_stocks = pd.DataFrame()
+screened_stock_sector = None
 with tab_stocks:
     sectors_ok = summary[summary["ETF"].isin(sector_frames)] if not summary.empty else pd.DataFrame()
     if sectors_ok.empty:
@@ -559,6 +563,7 @@ with tab_stocks:
         else:
             options = preferred.ETF.tolist()
             chosen = st.selectbox("個別株を探すセクター", options, format_func=lambda t: f"{t}｜{SECTORS[t]}")
+            screened_stock_sector = chosen
             with st.spinner(f"{chosen}のETF構成銘柄を取得しています…"):
                 holding_list = top_holdings(chosen, holdings_limit)
             manual = [x.strip().upper() for x in manual_tickers.replace(";", ",").split(",") if x.strip()]
@@ -583,6 +588,7 @@ with tab_stocks:
                 st.caption(f"対象銘柄：ETF上位構成銘柄 {len(holding_list)}件＋CSV {len(csv_tickers)}件＋手入力 {len(manual)}件。ETF上位保有銘柄だけでは全銘柄を網羅しません。手入力した銘柄の所属セクターは自動確認しません。")
                 with st.spinner(f"{len(tickers)}銘柄の価格を比較しています…"):
                     stocks, stock_frames, stock_errors = stock_rows(tickers, chosen, sector_frames[chosen], spy)
+                    screened_stocks = stocks.copy()
                 if not stocks.empty:
                     st.dataframe(stocks, hide_index=True, use_container_width=True)
                     stock_choices = [t for t in tickers if t in stock_frames]
@@ -600,6 +606,98 @@ with tab_stocks:
                             st.write(f"{ticker}：{message}")
                 if not holding_list:
                     st.info("自動構成銘柄取得に失敗した場合は、左の入力欄に比較したい銘柄を入力してください。")
+
+with tab_chat:
+    st.subheader("ChatGPTに渡す相談文をまとめる")
+    st.write("現在表示している市場・セクター情報を、まとめてコピーできる文章にします。コピーした文章をChatGPTに貼り付けて相談してください。")
+    valid_sectors = [t for t in SECTORS if t in sector_frames]
+    if not valid_sectors:
+        st.warning("セクター価格を取得できないため、相談文を作成できません。")
+    else:
+        suggested = summary.loc[summary["状態"].isin(["改善初期候補", "第2ステージ初期・週足確認"]), "ETF"].tolist()
+        default_sector = screened_stock_sector if screened_stock_sector in valid_sectors else (suggested[0] if suggested else valid_sectors[0])
+        chat_sector = st.selectbox(
+            "相談するセクター", valid_sectors, index=valid_sectors.index(default_sector),
+            format_func=lambda t: f"{t}｜{SECTORS[t]}", key="chat_sector"
+        )
+
+        chat_candidates = (screened_stocks[screened_stocks["セクター"] == chat_sector]
+                           if not screened_stocks.empty and "セクター" in screened_stocks else pd.DataFrame())
+        if not chat_candidates.empty:
+            options = ["指定しない", *chat_candidates["銘柄"].dropna().astype(str).tolist()]
+            chat_stock = st.selectbox("個別株（任意）", options, key="chat_stock")
+        else:
+            chat_stock = st.text_input("個別株コード（任意）", placeholder="例：DNN", key="chat_stock_text").strip().upper()
+            if chat_stock:
+                st.caption("この銘柄は個別株画面で未比較のため、価格データは相談文に含まれません。③で銘柄を比較すると数値も含められます。")
+
+        def fmt_report(value: Any, digits: int = 2, suffix: str = "") -> str:
+            try:
+                number = float(value)
+                return f"{number:+.{digits}f}{suffix}" if np.isfinite(number) else "データ不足"
+            except (TypeError, ValueError):
+                return "データ不足"
+
+        spy_weekly = weekly_bars(spy)
+        spy_ma30 = metric_last(spy_weekly.Close.rolling(30, min_periods=30).mean()) if len(spy_weekly) else np.nan
+        spy_ma30_delta = metric_last(spy_weekly.Close.rolling(30, min_periods=30).mean().diff(4)) if len(spy_weekly) else np.nan
+        spy_dd = metric_last((spy.Close / spy.Close.rolling(252, min_periods=1).max() - 1) * 100)
+        sector_row = summary.loc[summary.ETF == chat_sector].iloc[0]
+
+        sector_lines = []
+        for _, r in summary.iterrows():
+            sector_lines.append(
+                f"{r.get('ETF','')} {r.get('セクター','')}｜状態 {r.get('状態','不明')}｜"
+                f"RS 5日 {fmt_report(r.get('5日RS(%)'),suffix='%')}／20日 {fmt_report(r.get('20日RS(%)'),suffix='%')}／60日 {fmt_report(r.get('60日RS(%)'),suffix='%')}｜"
+                f"20日RSの5日改善 {fmt_report(r.get('20日RSの5日改善(ポイント'))}ポイント｜"
+                f"20日騰落 {fmt_report(r.get('20日株価(%)'), suffix='%')}｜"
+                f"SPYとの差 {fmt_report(r.get('市場下落比底堅さ(ポイント'))}ポイント｜"
+                f"CMF20 {fmt_report(r.get('CMF20'),3)}（5日差 {fmt_report(r.get('CMF20の5日変化'),3)}）｜"
+                f"OBV20変化 {fmt_report(r.get('OBV20変化(平均出来高換算)'))}（5日差 {fmt_report(r.get('OBV20の5日変化'))}）｜"
+                f"A/D20変化 {fmt_report(r.get('A/D20変化(平均出来高換算)'))}（5日差 {fmt_report(r.get('A/D20の5日変化'))}）｜"
+                f"週終値/30週線 {fmt_report(r.get('週終値'))}/{fmt_report(r.get('30週線'))}｜30週線4週変化 {fmt_report(r.get('30週線4週変化'))}｜"
+                f"直前12週高値 {fmt_report(r.get('上抜け基準'))}｜週出来高比 {fmt_report(r.get('週出来高比'))}倍｜"
+                f"週足雲上限 {fmt_report(r.get('週足雲上限'))}｜日足雲 {r.get('日足雲状況','不明')}（距離 {fmt_report(r.get('雲までATR'))} ATR）｜"
+                f"データ最終日 {r.get('データ最終日','不明')}"
+            )
+
+        sector_detail = "\n".join([
+            f"セクター：{chat_sector}（{SECTORS[chat_sector]}）／状態 {sector_row.get('状態','不明')}／改善初期チェック {sector_row.get('成立数','不明')}",
+            f"20日騰落 {fmt_report(sector_row.get('20日株価(%)'),suffix='%')}／SPY {fmt_report(sector_row.get('SPY20日(%)'),suffix='%')}／市場下落比の底堅さ {fmt_report(sector_row.get('市場下落比底堅さ(ポイント'))}ポイント",
+            f"RS 5日 {fmt_report(sector_row.get('5日RS(%)'),suffix='%')}／20日 {fmt_report(sector_row.get('20日RS(%)'),suffix='%')}／60日 {fmt_report(sector_row.get('60日RS(%)'),suffix='%')}／20日RSの5日改善 {fmt_report(sector_row.get('20日RSの5日改善(ポイント'))}ポイント",
+            f"週終値 {fmt_report(sector_row.get('週終値'))}／30週線 {fmt_report(sector_row.get('30週線'))}／30週線4週変化 {fmt_report(sector_row.get('30週線4週変化'))}／直前12週高値 {fmt_report(sector_row.get('上抜け基準'))}",
+            f"週出来高比 {fmt_report(sector_row.get('週出来高比'))}倍／週足雲上限 {fmt_report(sector_row.get('週足雲上限'))}／日足雲 {sector_row.get('日足雲状況','不明')}／雲まで {fmt_report(sector_row.get('雲までATR'))} ATR",
+            f"CMF20 {fmt_report(sector_row.get('CMF20'),3)}（5日変化 {fmt_report(sector_row.get('CMF20の5日変化'),3)}）／OBV20変化 {fmt_report(sector_row.get('OBV20変化(平均出来高換算)'))}（5日変化 {fmt_report(sector_row.get('OBV20の5日変化'))}）／A/D20変化 {fmt_report(sector_row.get('A/D20変化(平均出来高換算)'))}（5日変化 {fmt_report(sector_row.get('A/D20の5日変化'))}）",
+            f"セクターデータ最終日 {sector_row.get('データ最終日','不明')}"
+        ])
+
+        stock_detail = "個別株：指定なし"
+        if chat_stock and chat_stock != "指定しない":
+            if not chat_candidates.empty and chat_stock in chat_candidates["銘柄"].values:
+                sr = chat_candidates.loc[chat_candidates.銘柄 == chat_stock].iloc[0]
+                stock_detail = "\n".join([
+                    f"個別株 {chat_stock}｜状態 {sr.get('状態','不明')}｜20日RS 対セクター {fmt_report(sr.get('20日対セクターRS(%)'),suffix='%')}／対SPY {fmt_report(sr.get('20日対SPY RS(%)'),suffix='%')}",
+                    f"終値 {fmt_report(sr.get('終値'))}｜20日線以上 {sr.get('20日線以上','不明')}｜50日線以上 {sr.get('50日線以上','不明')}",
+                    f"週終値 {fmt_report(sr.get('週足終値'))}｜30週線 {fmt_report(sr.get('30週線'))}｜週足雲 {sr.get('週足雲','不明')}（上限 {fmt_report(sr.get('週足雲上限'))}）｜日足雲 {sr.get('日足雲','不明')}｜雲まで {fmt_report(sr.get('雲までATR'))} ATR｜週出来高比 {fmt_report(sr.get('週出来高比'))}倍｜最終日 {sr.get('データ最終日','不明')}"
+                ])
+            else:
+                stock_detail = f"個別株コード {chat_stock}（この画面では価格指標未取得）"
+
+        report = "\n".join([
+            "【米国市場・セクター改善の相談】",
+            f"確定日足の最終日：{asof.date()}",
+            f"市場 SPY｜20日 {fmt_report(ret(spy.Close,20),suffix='%')}｜30週線 {fmt_report(spy_ma30)}｜30週線4週変化 {fmt_report(spy_ma30_delta)}｜252日高値から {fmt_report(spy_dd,suffix='%')}",
+            "【11セクターの状況】", *sector_lines,
+            "【選択セクターの詳細】", sector_detail, stock_detail,
+            "【ChatGPTへのお願い】",
+            "このデータだけを使い、初心者向けに、音声で話すような自然な日本語で説明してください。最初に結論を短く述べてください。",
+            "市場全体、セクターの改善状況、RSライン・CMF20・OBV・A/Dの見方、週足の雲や高値など頭上の抵抗、第2ステージ初期と判断できるか、未成立の条件の順に説明してください。",
+            "事実と解釈を分け、専門用語は短く言い換えてください。データ不足や矛盾は明記し、推測で埋めず、売買を断定したり上昇を保証したりしないでください。"
+        ])
+        st.success("相談文を作成しました。下の枠の右上にあるコピーアイコンを押してください。")
+        st.code(report, language=None)
+        st.info("コピーした文章をChatGPTに貼り付けてください。音声で説明を聞く場合は、ChatGPTの音声会話を開始してください。")
+
 st.divider()
 with st.expander("判定ルールの一覧"):
     st.write("改善初期候補：①20日RSがプラス、②20日RSの5営業日前からの変化がプラス、③終値が20日線以上、④終値が50日線以上、のうち3項目以上。短期的な監視用で、第2ステージ確認とは区別します。")
