@@ -631,10 +631,12 @@ with tab_chat:
             if chat_stock:
                 st.caption("この銘柄は個別株画面で未比較のため、価格データは相談文に含まれません。③で銘柄を比較すると数値も含められます。")
 
-        def fmt_report(value: Any, digits: int = 2, suffix: str = "") -> str:
+        def fmt_report(value: Any, digits: int = 2, suffix: str = "", signed: bool = True) -> str:
             try:
                 number = float(value)
-                return f"{number:+.{digits}f}{suffix}" if np.isfinite(number) else "データ不足"
+                if not np.isfinite(number):
+                    return "データ不足"
+                return f"{number:+.{digits}f}{suffix}" if signed else f"{number:.{digits}f}{suffix}"
             except (TypeError, ValueError):
                 return "データ不足"
 
@@ -649,24 +651,24 @@ with tab_chat:
             sector_lines.append(
                 f"{r.get('ETF','')} {r.get('セクター','')}｜状態 {r.get('状態','不明')}｜"
                 f"RS 5日 {fmt_report(r.get('5日RS(%)'),suffix='%')}／20日 {fmt_report(r.get('20日RS(%)'),suffix='%')}／60日 {fmt_report(r.get('60日RS(%)'),suffix='%')}｜"
-                f"20日RSの5日改善 {fmt_report(r.get('20日RSの5日改善(ポイント'))}ポイント｜"
+                f"20日RSの5日改善 {fmt_report(r.get('20日RSの5日改善(ポイント)'))}ポイント｜"
                 f"20日騰落 {fmt_report(r.get('20日株価(%)'), suffix='%')}｜"
-                f"SPYとの差 {fmt_report(r.get('市場下落比底堅さ(ポイント'))}ポイント｜"
+                f"SPYとの差 {fmt_report(r.get('市場下落比底堅さ(ポイント)'))}ポイント｜"
                 f"CMF20 {fmt_report(r.get('CMF20'),3)}（5日差 {fmt_report(r.get('CMF20の5日変化'),3)}）｜"
                 f"OBV20変化 {fmt_report(r.get('OBV20変化(平均出来高換算)'))}（5日差 {fmt_report(r.get('OBV20の5日変化'))}）｜"
                 f"A/D20変化 {fmt_report(r.get('A/D20変化(平均出来高換算)'))}（5日差 {fmt_report(r.get('A/D20の5日変化'))}）｜"
-                f"週終値/30週線 {fmt_report(r.get('週終値'))}/{fmt_report(r.get('30週線'))}｜30週線4週変化 {fmt_report(r.get('30週線4週変化'))}｜"
-                f"直前12週高値 {fmt_report(r.get('上抜け基準'))}｜週出来高比 {fmt_report(r.get('週出来高比'))}倍｜"
-                f"週足雲上限 {fmt_report(r.get('週足雲上限'))}｜日足雲 {r.get('日足雲状況','不明')}（距離 {fmt_report(r.get('雲までATR'))} ATR）｜"
+                f"週終値/30週線 {fmt_report(r.get('週終値'),signed=False)}/{fmt_report(r.get('30週線'),signed=False)}｜30週線4週変化 {fmt_report(r.get('30週線4週変化'))}｜"
+                f"直前12週高値 {fmt_report(r.get('上抜け基準'),signed=False)}｜週出来高比 {fmt_report(r.get('週出来高比'))}倍｜"
+                f"週足雲上限 {fmt_report(r.get('週足雲上限'),signed=False)}｜日足雲 {r.get('日足雲状況','不明')}（距離 {fmt_report(r.get('雲までATR'))} ATR）｜"
                 f"データ最終日 {r.get('データ最終日','不明')}"
             )
 
         sector_detail = "\n".join([
             f"セクター：{chat_sector}（{SECTORS[chat_sector]}）／状態 {sector_row.get('状態','不明')}／改善初期チェック {sector_row.get('成立数','不明')}",
-            f"20日騰落 {fmt_report(sector_row.get('20日株価(%)'),suffix='%')}／SPY {fmt_report(sector_row.get('SPY20日(%)'),suffix='%')}／市場下落比の底堅さ {fmt_report(sector_row.get('市場下落比底堅さ(ポイント'))}ポイント",
-            f"RS 5日 {fmt_report(sector_row.get('5日RS(%)'),suffix='%')}／20日 {fmt_report(sector_row.get('20日RS(%)'),suffix='%')}／60日 {fmt_report(sector_row.get('60日RS(%)'),suffix='%')}／20日RSの5日改善 {fmt_report(sector_row.get('20日RSの5日改善(ポイント'))}ポイント",
-            f"週終値 {fmt_report(sector_row.get('週終値'))}／30週線 {fmt_report(sector_row.get('30週線'))}／30週線4週変化 {fmt_report(sector_row.get('30週線4週変化'))}／直前12週高値 {fmt_report(sector_row.get('上抜け基準'))}",
-            f"週出来高比 {fmt_report(sector_row.get('週出来高比'))}倍／週足雲上限 {fmt_report(sector_row.get('週足雲上限'))}／日足雲 {sector_row.get('日足雲状況','不明')}／雲まで {fmt_report(sector_row.get('雲までATR'))} ATR",
+            f"20日騰落 {fmt_report(sector_row.get('20日株価(%)'),suffix='%')}／SPY {fmt_report(sector_row.get('SPY20日(%)'),suffix='%')}／市場下落比の底堅さ {fmt_report(sector_row.get('市場下落比底堅さ(ポイント)'))}ポイント",
+            f"RS 5日 {fmt_report(sector_row.get('5日RS(%)'),suffix='%')}／20日 {fmt_report(sector_row.get('20日RS(%)'),suffix='%')}／60日 {fmt_report(sector_row.get('60日RS(%)'),suffix='%')}／20日RSの5日改善 {fmt_report(sector_row.get('20日RSの5日改善(ポイント)'))}ポイント",
+            f"週終値 {fmt_report(sector_row.get('週終値'),signed=False)}／30週線 {fmt_report(sector_row.get('30週線'),signed=False)}／30週線4週変化 {fmt_report(sector_row.get('30週線4週変化'))}／直前12週高値 {fmt_report(sector_row.get('上抜け基準'),signed=False)}",
+            f"週出来高比 {fmt_report(sector_row.get('週出来高比'))}倍／週足雲上限 {fmt_report(sector_row.get('週足雲上限'),signed=False)}／日足雲 {sector_row.get('日足雲状況','不明')}／雲まで {fmt_report(sector_row.get('雲までATR'))} ATR",
             f"CMF20 {fmt_report(sector_row.get('CMF20'),3)}（5日変化 {fmt_report(sector_row.get('CMF20の5日変化'),3)}）／OBV20変化 {fmt_report(sector_row.get('OBV20変化(平均出来高換算)'))}（5日変化 {fmt_report(sector_row.get('OBV20の5日変化'))}）／A/D20変化 {fmt_report(sector_row.get('A/D20変化(平均出来高換算)'))}（5日変化 {fmt_report(sector_row.get('A/D20の5日変化'))}）",
             f"セクターデータ最終日 {sector_row.get('データ最終日','不明')}"
         ])
@@ -677,8 +679,8 @@ with tab_chat:
                 sr = chat_candidates.loc[chat_candidates.銘柄 == chat_stock].iloc[0]
                 stock_detail = "\n".join([
                     f"個別株 {chat_stock}｜状態 {sr.get('状態','不明')}｜20日RS 対セクター {fmt_report(sr.get('20日対セクターRS(%)'),suffix='%')}／対SPY {fmt_report(sr.get('20日対SPY RS(%)'),suffix='%')}",
-                    f"終値 {fmt_report(sr.get('終値'))}｜20日線以上 {sr.get('20日線以上','不明')}｜50日線以上 {sr.get('50日線以上','不明')}",
-                    f"週終値 {fmt_report(sr.get('週足終値'))}｜30週線 {fmt_report(sr.get('30週線'))}｜週足雲 {sr.get('週足雲','不明')}（上限 {fmt_report(sr.get('週足雲上限'))}）｜日足雲 {sr.get('日足雲','不明')}｜雲まで {fmt_report(sr.get('雲までATR'))} ATR｜週出来高比 {fmt_report(sr.get('週出来高比'))}倍｜最終日 {sr.get('データ最終日','不明')}"
+                    f"終値 {fmt_report(sr.get('終値'),signed=False)}｜20日線以上 {sr.get('20日線以上','不明')}｜50日線以上 {sr.get('50日線以上','不明')}",
+                    f"週終値 {fmt_report(sr.get('週足終値'),signed=False)}｜30週線 {fmt_report(sr.get('30週線'),signed=False)}｜週足雲 {sr.get('週足雲','不明')}（上限 {fmt_report(sr.get('週足雲上限'),signed=False)}）｜日足雲 {sr.get('日足雲','不明')}｜雲まで {fmt_report(sr.get('雲までATR'))} ATR｜週出来高比 {fmt_report(sr.get('週出来高比'))}倍｜最終日 {sr.get('データ最終日','不明')}"
                 ])
             else:
                 stock_detail = f"個別株コード {chat_stock}（この画面では価格指標未取得）"
@@ -686,7 +688,7 @@ with tab_chat:
         report = "\n".join([
             "【米国市場・セクター改善の相談】",
             f"確定日足の最終日：{asof.date()}",
-            f"市場 SPY｜20日 {fmt_report(ret(spy.Close,20),suffix='%')}｜30週線 {fmt_report(spy_ma30)}｜30週線4週変化 {fmt_report(spy_ma30_delta)}｜252日高値から {fmt_report(spy_dd,suffix='%')}",
+            f"市場 SPY｜20日 {fmt_report(ret(spy.Close,20),suffix='%')}｜30週線 {fmt_report(spy_ma30,signed=False)}｜30週線4週変化 {fmt_report(spy_ma30_delta)}｜252日高値から {fmt_report(spy_dd,suffix='%')}",
             "【11セクターの状況】", *sector_lines,
             "【選択セクターの詳細】", sector_detail, stock_detail,
             "【ChatGPTへのお願い】",
